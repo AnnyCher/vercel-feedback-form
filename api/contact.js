@@ -6,6 +6,7 @@ const limits = {
   name: 60,
   email: 120,
   phone: 25,
+  group: 15,
   message: 1500
 };
 
@@ -34,7 +35,6 @@ function isPhone(value) {
   return value === "" || /^[0-9+() -]{7,25}$/.test(value);
 }
 
-// Изменили синтаксис экспорта на стандартный для Vercel
 export default async function handler(request) {
   if (request.method !== "POST") {
     return json({ error: "Используйте POST-запрос." }, 405);
@@ -42,7 +42,6 @@ export default async function handler(request) {
 
   const requestOrigin = request.headers.get("origin");
   const currentOrigin = new URL(request.url).origin;
-  // Для локального теста или если Origin не передается, пропускаем проверку
   if (requestOrigin && requestOrigin !== currentOrigin) {
     return json({ error: "Запрос с другого сайта запрещён." }, 403);
   }
@@ -59,8 +58,6 @@ export default async function handler(request) {
     return json({ error: "Некорректные данные формы." }, 400);
   }
 
-  // Скрытое поле заполняют простые спам-боты. Для них возвращаем успех,
-  // но сообщение в Telegram не отправляем.
   if (normalize(body.website, 200)) {
     return json({ message: "Сообщение успешно отправлено." });
   }
@@ -68,23 +65,29 @@ export default async function handler(request) {
   const name = normalize(body.name, limits.name);
   const email = normalize(body.email, limits.email).toLowerCase();
   const phone = normalize(body.phone, limits.phone);
+  const subject = normalize(body.subject, 50);
+  const group = normalize(body.group, limits.group);
   const message = normalize(body.message, limits.message);
   const consent = body.consent === true;
 
-  if (name.length < 2) {
-    return json({ error: "Имя должно содержать минимум 2 символа." }, 400);
+  // Базовая валидация
+  if (name.length < 2) return json({ error: "Имя должно содержать минимум 2 символа." }, 400);
+  if (!isEmail(email)) return json({ error: "Укажите корректный адрес электронной почты." }, 400);
+  if (!isPhone(phone)) return json({ error: "Проверьте формат телефона." }, 400);
+  if (message.length < 10) return json({ error: "Сообщение должно содержать минимум 10 символов." }, 400);
+  if (!consent) return json({ error: "Необходимо подтвердить согласие." }, 400);
+
+  // ЗАДАНИЕ 16: Серверная проверка Темы
+  const allowedSubjects = ["Учебный вопрос", "Техническая проблема", "Другое"];
+  if (!subject || !allowedSubjects.includes(subject)) {
+    return json({ error: "Выберите корректную тему обращения." }, 400);
   }
-  if (!isEmail(email)) {
-    return json({ error: "Укажите корректный адрес электронной почты." }, 400);
-  }
-  if (!isPhone(phone)) {
-    return json({ error: "Проверьте формат телефона." }, 400);
-  }
-  if (message.length < 10) {
-    return json({ error: "Сообщение должно содержать минимум 10 символов." }, 400);
-  }
-  if (!consent) {
-    return json({ error: "Необходимо подтвердить согласие на обработку данных." }, 400);
+
+  // ЗАДАНИЕ 17: Серверная проверка Номера группы по регулярному выражению
+  // Разрешаем буквы (рус/англ), цифры и дефис, от 2 до 15 символов
+  const groupRegex = /^[А-Яа-яA-Za-z0-9-]{2,15}$/;
+  if (!group || !groupRegex.test(group)) {
+    return json({ error: "Некорректный номер группы. Используйте буквы, цифры и дефис." }, 400);
   }
 
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -100,12 +103,15 @@ export default async function handler(request) {
     timeZone: "Europe/Moscow"
   }).format(new Date());
 
+  // ЗАДАНИЕ 16: Обновленный текст для Telegram
   const telegramText = [
     "📩 Новое обращение с сайта",
     "",
     `Имя: ${name}`,
     `Email: ${email}`,
     `Телефон: ${phone || "не указан"}`,
+    `Группа: ${group}`,
+    `Тема: ${subject}`,
     "",
     "Сообщение:",
     message,
@@ -129,10 +135,10 @@ export default async function handler(request) {
     const telegramResult = await telegramResponse.json().catch(() => null);
     if (!telegramResponse.ok || !telegramResult?.ok) {
       console.error("Telegram API rejected the message", telegramResult?.description);
-      return json({ error: "Telegram не принял сообщение. Проверьте настройки бота." }, 502);
+      return json({ error: "Telegram не принял сообщение." }, 502);
     }
   } catch (error) {
-    console.error("Telegram request failed", error instanceof Error ? error.message : error);
+    console.error("Telegram request failed", error);
     return json({ error: "Не удалось связаться с сервисом отправки." }, 502);
   }
 
